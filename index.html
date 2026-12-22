@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClimaSense</title>
+<meta name="claude:search" content="Painel de monitoramento climático em tempo real para estações meteorológicas de baixo custo, semelhante ao ThingSpeak. Mostra temperatura, umidade, ponto de orvalho, índice de calor e conforto térmico em cards, gráficos de 24 horas a 30 dias, calendário térmico por hora e um mapa com interpolação de temperatura ao redor das estações. Inclui alertas, controle de qualidade dos dados, exportação em CSV e um modo escola com explicações simples.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#ecebf2);--mute:light-dark(#5d6170,#9a9db0);--line:light-dark(#e3e5ec,#262838);--card:light-dark(#f4f5f9,#161827);--acc:light-dark(#1d2bd8,#7d87ff);--hot:#d7191c;--warn:#e98b1e;--ok:#1a9850}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;line-height:1.05;margin:0}
+h2{font-size:clamp(24px,3.2vw,34px);margin-bottom:6px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 18px}
+section{padding:40px 0;border-top:1px solid var(--line)}
+.sub{color:var(--mute);margin:0 0 20px;max-width:70ch}
+button,select{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.explica{display:none;font-size:14px;color:var(--mute);margin:8px 0 0}
+body.escola .explica{display:block}
+pre,.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--acc);color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding-block:14px}
+.logo{display:flex;align-items:center;gap:10px;font:700 22px "Space Grotesk",sans-serif}
+.logo svg{width:30px;height:30px}
+.estado{display:flex;align-items:center;gap:8px;font-size:14px}
+.ponto{width:10px;height:10px;border-radius:50%;background:#9be7a5;box-shadow:0 0 0 4px rgba(155,231,165,.3)}
+.ponto.off{background:#ffb4b4;box-shadow:0 0 0 4px rgba(255,180,180,.3)}
+header button{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35);color:#fff}
+header button[aria-pressed=true]{background:#fff;color:var(--acc)}
+#aviso{display:none;background:light-dark(#fff4d6,#3a2f10);color:light-dark(#5c4300,#ffe7a3);font-size:14px;padding:10px 0}
+#aviso.on{display:block}
+</style>
+<header>
+  <div class="wrap">
+    <div class="logo">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#fff"/><path d="M16 6v13" stroke="#1d2bd8" stroke-width="3" stroke-linecap="round"/><circle cx="16" cy="21" r="5" fill="#d7191c"/><path d="M5 25c3-2 5-2 8 0s5 2 8 0 5-2 6-1" stroke="#1d2bd8" stroke-width="1.6" fill="none"/></svg>
+      ClimaSense
+    </div>
+    <div class="estado"><span class="ponto" id="ponto"></span><span id="estadoTxt">Conectando…</span></div>
+    <button id="btnEscola" aria-pressed="false">Modo escola</button>
+  </div>
+</header>
+<div id="aviso"><div class="wrap" id="avisoTxt"></div></div>
+
+<style>
+.hero{padding:28px 0 36px;border:0}
+.hero .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:24px;align-items:stretch}
+@media(max-width:860px){.hero .grid{grid-template-columns:minmax(0,1fr)}}
+.agora small{color:var(--mute);font-size:14px}
+.nomeEst{font-size:15px;color:var(--mute);margin:0 0 4px}
+.grande{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.temp{font:500 clamp(72px,11vw,124px)/.9 "Space Grotesk",sans-serif;letter-spacing:-.02em}
+.temp sup{font-size:.35em;vertical-align:top;margin-left:4px}
+.maxmin{font-size:15px;color:var(--mute);padding-bottom:12px}
+.maxmin b{color:var(--ink);font-weight:600}
+.barra{height:10px;border-radius:6px;margin:14px 0 22px;background:linear-gradient(90deg,#2c7bb6,#abd9e9,#ffffbf,#fdae61,#d7191c);position:relative}
+.barra i{position:absolute;top:-5px;width:4px;height:20px;border-radius:2px;background:var(--ink);transform:translateX(-2px);transition:left .6s}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.card{background:var(--card);border-radius:14px;padding:14px 16px}
+.card .rot{font-size:13px;color:var(--mute)}
+.card .val{font:500 30px/1.1 "Space Grotesk",sans-serif;margin:4px 0 2px}
+.card .val span{font-size:15px;color:var(--mute);margin-left:3px}
+.card .nota{font-size:13px;font-weight:600}
+#mapa{min-height:420px;height:100%;border-radius:16px;background:light-dark(#e9edf3,#1b1e2e);z-index:0}
+.mapaBox{display:flex;flex-direction:column;gap:10px}
+.mapaCtl{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-size:14px;color:var(--mute)}
+.mapaCtl label{display:flex;gap:8px;align-items:center;min-height:44px;cursor:pointer}
+.mapaCtl input{width:20px;height:20px;accent-color:var(--acc)}
+.legenda{display:flex;align-items:center;gap:8px}
+.legenda b{display:block;width:120px;height:8px;border-radius:4px;background:linear-gradient(90deg,#2c7bb6,#abd9e9,#ffffbf,#fdae61,#d7191c)}
+.leaflet-tooltip.rot-est{font:600 13px Inter,sans-serif;background:#14110f;color:#fff;border:0;border-radius:6px;padding:3px 7px}
+.leaflet-tooltip.rot-est::before{display:none}
+</style>
+<section class="hero">
+  <div class="wrap grid">
+    <div class="agora">
+      <p class="nomeEst" id="nomeEst">Estação</p>
+      <div class="grande">
+        <div class="temp"><span id="tAgora">--</span><sup>°C</sup></div>
+        <div class="maxmin">Máx. hoje <b id="tMax">--</b> · Mín. <b id="tMin">--</b><br><small id="tHora">aguardando leitura</small></div>
+      </div>
+      <div class="barra" aria-hidden="true"><i id="marca" style="left:50%"></i></div>
+      <div class="cards" id="cards"></div>
+    </div>
+    <div class="mapaBox">
+      <div id="mapa" role="img" aria-label="Mapa com as estações e a temperatura interpolada ao redor"></div>
+      <div class="mapaCtl">
+        <span class="legenda">18 °C <b></b> 36 °C</span>
+        <label><input type="checkbox" id="chkExemplo"> Pontos de exemplo (simulação)</label>
+      </div>
+      <p class="explica">O mapa de calor é feito por interpolação (IDW): cada ponto do mapa recebe uma média das estações próximas, com mais peso para as mais perto. Com uma estação só não há o que interpolar; ligue os pontos de exemplo para ver como fica quando a rede crescer.</p>
+    </div>
+  </div>
+</section>
+
+<style>
+.abas{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.graf{position:relative;height:340px}
+.graf2{position:relative;height:200px;margin-top:18px}
+</style>
+<section id="historico">
+  <div class="wrap">
+    <h2 id="tituloHist">Histórico</h2>
+    <p class="sub">Temperatura e ponto de orvalho no mesmo eixo: quanto mais próximas as linhas, mais úmido o ar. Médias calculadas pelo ThingSpeak para cada período.</p>
+    <div class="abas" role="group" aria-label="Período">
+      <button data-p="1" aria-pressed="true">24 horas</button>
+      <button data-p="7" aria-pressed="false">7 dias</button>
+      <button data-p="30" aria-pressed="false">30 dias</button>
+    </div>
+    <div class="graf"><canvas id="gTemp"></canvas></div>
+    <div class="graf2"><canvas id="gUmid"></canvas></div>
+    <div class="graf2" id="boxPress" hidden><canvas id="gPress"></canvas></div>
+  </div>
+</section>
+
+<style>
+.cal{display:grid;grid-template-columns:52px repeat(24,minmax(0,1fr));gap:2px;font-size:11px}
+.cal div{height:18px;border-radius:3px}
+.cal .d{color:var(--mute);display:flex;align-items:center;font-size:12px;height:18px}
+.cal .h{color:var(--mute);text-align:center;height:auto}
+</style>
+<section id="calendario">
+  <div class="wrap">
+    <h2>Calendário térmico</h2>
+    <p class="sub">Cada linha é um dia, cada coluna uma hora (últimos 30 dias). Mostra o ciclo diário: madrugadas frias à esquerda, a tarde quente no meio.</p>
+    <div class="scroll"><div class="cal" id="cal" style="min-width:560px"></div></div>
+  </div>
+</section>
+
+<style>
+.duas{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:28px}
+.alerta{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:12px;background:var(--card);margin-bottom:10px}
+.alerta b{display:block}
+.alerta .cor{flex:none;width:10px;align-self:stretch;border-radius:5px}
+.alerta p{margin:2px 0 0;font-size:14px;color:var(--mute)}
+.qc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.qc div{background:var(--card);border-radius:12px;padding:12px}
+.qc strong{display:block;font:500 26px "Space Grotesk",sans-serif}
+.qc span{font-size:13px;color:var(--mute)}
+</style>
+<section id="alertas">
+  <div class="wrap duas">
+    <div>
+      <h2>Alertas</h2>
+      <p class="sub">Regras avaliadas a cada leitura. Os limites ficam no bloco de configuração.</p>
+      <div id="listaAlertas"></div>
+    </div>
+    <div>
+      <h2>Qualidade dos dados</h2>
+      <p class="sub">Leituras fora da faixa física ou com saltos bruscos são marcadas e ficam fora dos gráficos.</p>
+      <div class="qc" id="qc"></div>
+      <p class="explica">Sensores baratos como o DHT11 às vezes devolvem leituras impossíveis (umidade acima de 100%, temperatura que pula 8 °C em um minuto). O controle de qualidade descarta esses valores para não distorcer médias e gráficos.</p>
+    </div>
+  </div>
+</section>
+
+<style>
+.acoes{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mute);font-weight:500}
+#msgCsv{font-size:14px;color:var(--mute);align-self:center}
+</style>
+<section id="dados">
+  <div class="wrap">
+    <h2>Dados</h2>
+    <p class="sub">Leituras do período selecionado no histórico, com as variáveis derivadas já calculadas.</p>
+    <div class="acoes">
+      <button id="btnBaixar">Baixar CSV</button>
+      <button id="btnCopiar">Copiar CSV</button>
+      <span id="msgCsv" role="status"></span>
+    </div>
+    <div class="scroll"><table><thead><tr><th>Data e hora</th><th>Temp. (°C)</th><th>Umidade (%)</th><th>Orvalho (°C)</th><th>Índ. calor (°C)</th><th>Pressão (hPa)</th></tr></thead><tbody id="tabela"></tbody></table></div>
+  </div>
+</section>
+
+<style>
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 28px;margin:0}
+.meta dt{font-size:13px;color:var(--mute)}
+.meta dd{margin:0 0 6px;font-weight:500}
+footer{padding:28px 0 40px;color:var(--mute);font-size:13px;border-top:1px solid var(--line)}
+footer a{color:var(--acc)}
+</style>
+<section id="sobre">
+  <div class="wrap">
+    <h2>Sobre a estação</h2>
+    <p class="sub">Metadados para quem for usar os dados em pesquisa ou em sala de aula.</p>
+    <dl class="meta" id="meta"></dl>
+  </div>
+</section>
+<footer><div class="wrap">ClimaSense · dados do <a href="https://thingspeak.mathworks.com/channels/3500799" id="linkCanal">canal ThingSpeak</a>. Índice de calor pela equação da NOAA (Rothfusz); ponto de orvalho pela fórmula de Magnus; desconforto pelo índice de Thom.</div></footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+/* ================= CONFIGURAÇÃO — edite aqui ================= */
+const CONFIG = {
+  canal: 3500799,            // canal principal do ThingSpeak
+  chaveLeitura: '',          // Read API Key (só se o canal for privado)
+  campos: { temp: 'field1', umid: 'field2', pressao: 'field3', chuva: 'field4', bateria: 'field5' },
+  atualizarCada: 20,         // segundos entre consultas da leitura atual
+  offlineApos: 10,           // minutos sem dado para considerar a estação offline
+  fuso: 'America/Recife',
+  estacoes: [                // todas as estações da rede (para o mapa)
+    { nome: 'Serra dos Cavalos', lat: -8.3626, lon: -36.0367, canal: 3500799, principal: true }
+    // { nome: 'Escola X', lat: -8.28, lon: -35.97, canal: 1234567 },
+  ],
+  alertas: { indiceCalor: 32, tempAlta: 34, umidBaixa: 30, quedaPressao3h: 1.6 },
+  metadados: {
+    'Local': 'Parque Natural Municipal Serra dos Cavalos, Caruaru-PE',
+    'Coordenadas (SIRGAS 2000)': '-8,3626, -36,0367 (aproximadas, confira)',
+    'Microcontrolador': 'ESP32',
+    'Sensores': 'DHT11 (temperatura e umidade), BMP280 (pressão), LM393 (chuva)',
+    'Abrigo': 'Abrigo meteorológico impresso em 3D',
+    'Envio': 'A cada 20 s para o ThingSpeak',
+    'Validação': 'Comparada à estação de referência da APAC (Olinda); erro médio absoluto após calibração de 0,45 °C (temperatura) e 3,2% (umidade)',
+    'Responsável': 'Jalison Nascimento de Melo — UFPE (PPGCGTG), projeto CAATINGA Caruaru'
+  },
+  camadaLST: null            // ex.: { url: 'lst_landsat9.png', limites: [[-8.40,-36.08],[-8.22,-35.90]] }
+};
+/* ============================================================= */
+
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf = (v, d = 1) => v == null || isNaN(v) ? '--' : v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/* ---------- fórmulas ---------- */
+const orvalho = (T, U) => { const a = 17.62, b = 243.12, g = Math.log(U / 100) + a * T / (b + T); return b * g / (a - g); };
+function indiceCalor(T, U) {
+  const F = T * 9 / 5 + 32; let H = 0.5 * (F + 61 + (F - 68) * 1.2 + U * 0.094);
+  if ((H + F) / 2 >= 80) {
+    H = -42.379 + 2.04901523 * F + 10.14333127 * U - .22475541 * F * U - .00683783 * F * F - .05481717 * U * U + .00122874 * F * F * U + .00085282 * F * U * U - .00000199 * F * F * U * U;
+    if (U < 13 && F >= 80 && F <= 112) H -= ((13 - U) / 4) * Math.sqrt((17 - Math.abs(F - 95)) / 17);
+    else if (U > 85 && F >= 80 && F <= 87) H += ((U - 85) / 10) * ((87 - F) / 5);
+  }
+  return (H - 32) * 5 / 9;
+}
+const thom = (T, U) => T - (0.55 - 0.0055 * U) * (T - 14.5);
+const umidAbs = (T, U) => 6.112 * Math.exp(17.67 * T / (T + 243.5)) * U * 2.1674 / (273.15 + T);
+const dpv = (T, U) => 0.6108 * Math.exp(17.27 * T / (T + 237.3)) * (1 - U / 100);
+const faixaCalor = h => h < 27 ? ['Normal', 'var(--ok)'] : h < 32 ? ['Cautela', '#c9a100'] : h < 41 ? ['Cautela extrema', 'var(--warn)'] : h < 54 ? ['Perigo', 'var(--hot)'] : ['Perigo extremo', '#8b0000'];
+const faixaThom = d => d < 21 ? ['Confortável', 'var(--ok)'] : d < 24 ? ['Leve desconforto', '#c9a100'] : d < 27 ? ['Desconforto', 'var(--warn)'] : d < 29 ? ['Desconforto forte', 'var(--hot)'] : ['Estresse severo', '#8b0000'];
+
+/* ---------- escala de cores ---------- */
+const STOPS = [[18, [44, 123, 182]], [22.5, [171, 217, 233]], [27, [255, 255, 191]], [31.5, [253, 174, 97]], [36, [215, 25, 28]]];
+function corT(t) {
+  if (t <= STOPS[0][0]) return STOPS[0][1];
+  for (let i = 1; i < STOPS.length; i++) if (t <= STOPS[i][0]) {
+    const [t0, c0] = STOPS[i - 1], [t1, c1] = STOPS[i], k = (t - t0) / (t1 - t0);
+    return c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
+  }
+  return STOPS[STOPS.length - 1][1];
+}
+const rgb = t => `rgb(${corT(t).join(',')})`;
+
+/* ---------- datas no fuso ---------- */
+const fmt = new Intl.DateTimeFormat('pt-BR', { timeZone: CONFIG.fuso, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+function partes(d) { const o = {}; fmt.formatToParts(d).forEach(p => o[p.type] = p.value); return o; }
+const rotulo = (d, p) => { const o = partes(d); return p === 1 ? `${o.hour}:${o.minute}` : `${o.day}/${o.month} ${o.hour}h`; };
+const dataHora = d => { const o = partes(d); return `${o.day}/${o.month} ${o.hour}:${o.minute}`; };
+
+/* ---------- estado ---------- */
+const S = { modo: 'vivo', periodo: 1, series: {}, ultima: null, qc: { total: 0, fora: 0, saltos: 0 }, graf: {}, mapa: null, camada: null, exemplo: false };
+
+/* ---------- leitura do ThingSpeak ---------- */
+async function ts(canal, params) {
+  const u = new URL(`https://api.thingspeak.com/channels/${canal}/feeds.json`);
+  Object.entries({ ...params, timezone: CONFIG.fuso }).forEach(([k, v]) => u.searchParams.set(k, v));
+  if (CONFIG.chaveLeitura && canal === CONFIG.canal) u.searchParams.set('api_key', CONFIG.chaveLeitura);
+  const r = await fetch(u, { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+const num = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
+function limpar(feeds) {
+  const c = CONFIG.campos; let ant = null; const out = [];
+  for (const f of feeds) {
+    const r = { t: new Date(f.created_at), temp: num(f[c.temp]), umid: num(f[c.umid]), pressao: num(f[c.pressao]), chuva: num(f[c.chuva]), bateria: num(f[c.bateria]) };
+    S.qc.total++;
+    if (r.temp != null && (r.temp < -10 || r.temp > 60)) { r.temp = null; S.qc.fora++; }
+    if (r.umid != null && (r.umid <= 0 || r.umid > 100)) { r.umid = null; S.qc.fora++; }
+    if (r.pressao != null && (r.pressao < 800 || r.pressao > 1100)) { r.pressao = null; S.qc.fora++; }
+    if (ant && r.temp != null && ant.temp != null && Math.abs(r.temp - ant.temp) > 6 && (r.t - ant.t) < 3.6e6) { r.temp = null; S.qc.saltos++; }
+    if (r.temp != null && r.umid != null) { r.orv = orvalho(r.temp, r.umid); r.ic = indiceCalor(r.temp, r.umid); }
+    out.push(r); if (r.temp != null) ant = r;
+  }
+  return out;
+}
+const PARAMS = { 1: { days: 1, average: 10 }, 7: { days: 7, average: 60 }, 30: { days: 30, average: 60 } };
+
+/* ---------- dados simulados (prévia sem acesso à internet) ---------- */
+function simular(dias, passoMin) {
+  const out = [], agora = Date.now(), n = dias * 1440 / passoMin;
+  let semente = 7; const rnd = () => (semente = (semente * 9301 + 49297) % 233280) / 233280;
+  for (let i = n; i >= 0; i--) {
+    const t = new Date(agora - i * passoMin * 60000), h = +partes(t).hour + (+partes(t).minute) / 60;
+    const dia = Math.floor((agora - t) / 864e5);
+    const temp = 25.2 + 4.8 * Math.sin(2 * Math.PI * (h - 9) / 24) + 1.2 * Math.sin(dia / 3) + (rnd() - .5) * .8;
+    const umid = Math.min(98, Math.max(35, 92 - 3.4 * (temp - 20) + (rnd() - .5) * 4));
+    const pressao = 955 + 1.2 * Math.sin(2 * Math.PI * (h - 10) / 12) + .8 * Math.sin(dia / 4);
+    out.push({ created_at: t.toISOString(), field1: temp.toFixed(1), field2: umid.toFixed(0), field3: pressao.toFixed(1), field4: '0', field5: '3.9' });
+  }
+  return out;
+}
+
+/* ---------- carga ---------- */
+async function carregar(p) {
+  if (S.series[p]) return S.series[p];
+  let feeds;
+  if (S.modo === 'vivo') {
+    try { const j = await ts(CONFIG.canal, PARAMS[p]); feeds = j.feeds; S.canalInfo = j.channel; }
+    catch (e) { entrarDemo(); }
+  }
+  if (S.modo === 'demo') feeds = simular(p, p === 1 ? 10 : 60);
+  S.series[p] = limpar(feeds || []);
+  return S.series[p];
+}
+function entrarDemo() {
+  if (S.modo === 'demo') return;
+  S.modo = 'demo';
+  $('aviso').classList.add('on');
+  $('avisoTxt').textContent = 'Prévia com dados simulados: este ambiente bloqueia o acesso ao ThingSpeak. Hospedado (por exemplo no GitHub Pages), o painel lê o canal ao vivo.';
+}
+async function lerAtual() {
+  if (S.modo === 'vivo') {
+    try {
+      const j = await ts(CONFIG.canal, { results: 2 });
+      const r = limpar(j.feeds).filter(x => x.temp != null).pop();
+      if (r) S.ultima = r;
+      return;
+    } catch (e) { entrarDemo(); }
+  }
+  const r = limpar(simular(0, 1).slice(-1))[0]; r.t = new Date(); S.ultima = r;
+}
+
+/* ---------- render: agora ---------- */
+function renderAgora() {
+  const r = S.ultima, d24 = (S.series[1] || []).filter(x => x.temp != null);
+  const est = CONFIG.estacoes.find(e => e.principal) || {};
+  $('nomeEst').textContent = (est.nome || 'Estação') + (S.canalInfo?.name ? ' · ' + S.canalInfo.name : '');
+  if (!r) return;
+  $('tAgora').textContent = nf(r.temp);
+  const ts_ = d24.map(x => x.temp).concat(r.temp);
+  $('tMax').textContent = nf(Math.max(...ts_)) + '°'; $('tMin').textContent = nf(Math.min(...ts_)) + '°';
+  $('tHora').textContent = 'Última leitura ' + dataHora(r.t);
+  $('marca').style.left = Math.max(0, Math.min(100, (r.temp - 18) / 18 * 100)) + '%';
+  const min = (Date.now() - r.t) / 6e4, off = min > CONFIG.offlineApos;
+  $('ponto').classList.toggle('off', off);
+  $('estadoTxt').textContent = S.modo === 'demo' ? 'Prévia (simulação)' : off ? `Offline há ${Math.round(min)} min` : 'Ao vivo';
+
+  const C = [];
+  const card = (rot, val, un, nota, cor, exp) => C.push(`<div class="card"><div class="rot">${rot}</div><div class="val">${val}<span>${un}</span></div>${nota ? `<div class="nota" style="color:${cor}">${nota}</div>` : ''}<p class="explica">${exp}</p></div>`);
+  card('Umidade relativa', nf(r.umid, 0), '%', r.umid < CONFIG.alertas.umidBaixa ? 'Ar seco' : '', 'var(--warn)', 'Quanto vapor d\'água o ar tem em relação ao máximo que caberia nessa temperatura.');
+  if (r.orv != null) {
+    const [fc, cc] = faixaCalor(r.ic), [ft, ct] = faixaThom(thom(r.temp, r.umid));
+    card('Ponto de orvalho', nf(r.orv), '°C', '', '', 'Temperatura em que o ar ficaria saturado e começaria a formar orvalho. Perto da temperatura do ar = ar muito úmido.');
+    card('Sensação térmica', nf(r.ic), '°C', fc, cc, 'Índice de calor: como o corpo sente a temperatura somando o efeito da umidade, que dificulta o suor evaporar.');
+    card('Conforto (Thom)', nf(thom(r.temp, r.umid)), '', ft, ct, 'Índice de desconforto de Thom, muito usado em estudos de clima urbano no Brasil.');
+    card('Umidade absoluta', nf(umidAbs(r.temp, r.umid)), 'g/m³', '', '', 'Gramas de vapor d\'água em cada metro cúbico de ar.');
+    card('Déficit de vapor', nf(dpv(r.temp, r.umid), 2), 'kPa', '', '', 'Quanto o ar "puxa" água das plantas e do solo. Valores altos indicam estresse hídrico na vegetação.');
+  }
+  if (r.pressao != null) {
+    const tend = tendencia();
+    card('Pressão', nf(r.pressao), 'hPa', tend ? tend[0] : '', tend ? tend[1] : '', 'Peso da coluna de ar. Queda rápida em poucas horas costuma anteceder tempo instável e chuva.');
+  }
+  if (r.chuva != null) card('Chuva', r.chuva > 0 ? 'Sim' : 'Não', '', '', '', 'Sensor LM393 detecta gotas sobre a placa.');
+  if (r.bateria != null) card('Bateria', nf(r.bateria, 2), 'V', r.bateria < 3.4 ? 'Baixa' : '', 'var(--hot)', 'Tensão da bateria alimentada pelo painel solar.');
+  $('cards').innerHTML = C.join('');
+}
+function tendencia() {
+  const d = (S.series[1] || []).filter(x => x.pressao != null); if (d.length < 2 || !S.ultima?.pressao) return null;
+  const alvo = Date.now() - 3 * 3.6e6, base = d.reduce((a, b) => Math.abs(b.t - alvo) < Math.abs(a.t - alvo) ? b : a);
+  const dif = S.ultima.pressao - base.pressao;
+  if (dif <= -CONFIG.alertas.quedaPressao3h) return ['Caindo ' + nf(dif) + ' em 3 h', 'var(--warn)', dif];
+  if (dif >= 1.6) return ['Subindo +' + nf(dif) + ' em 3 h', 'var(--ok)', dif];
+  return ['Estável (' + (dif >= 0 ? '+' : '') + nf(dif) + ' em 3 h)', 'var(--mute)', dif];
+}
+
+/* ---------- render: gráficos ---------- */
+const css = v => { const s = document.createElement('span'); s.style.color = `var(${v})`; document.body.appendChild(s); const c = getComputedStyle(s).color; s.remove(); return c; };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => renderHist());
+function grafico(id, labels, sets, unidade) {
+  if (!window.Chart) return;
+  S.graf[id]?.destroy();
+  const ink = css('--mute'), line = css('--line');
+  S.graf[id] = new Chart($(id), {
+    type: 'line', data: { labels, datasets: sets.map(s => ({ pointRadius: 0, borderWidth: 2, tension: .3, spanGaps: true, ...s })) },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { color: ink, boxWidth: 12, font: { family: 'Inter' } } }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${nf(c.parsed.y)} ${unidade}` } } },
+      scales: { x: { ticks: { color: ink, maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false } }, y: { ticks: { color: ink }, grid: { color: line }, title: { display: true, text: unidade, color: ink } } }
+    }
+  });
+}
+async function renderHist() {
+  const p = S.periodo, d = await carregar(p), L = d.map(x => rotulo(x.t, p));
+  const nomes = { 1: 'últimas 24 horas', 7: 'últimos 7 dias', 30: 'últimos 30 dias' };
+  $('tituloHist').textContent = 'Histórico — ' + nomes[p];
+  grafico('gTemp', L, [
+    { label: 'Temperatura', data: d.map(x => x.temp), borderColor: '#d7191c', backgroundColor: 'rgba(215,25,28,.08)', fill: true },
+    { label: 'Ponto de orvalho', data: d.map(x => x.orv ?? null), borderColor: css('--acc') },
+    { label: 'Sensação térmica', data: d.map(x => x.ic ?? null), borderColor: '#e98b1e', borderDash: [5, 4], borderWidth: 1.5 }
+  ], '°C');
+  grafico('gUmid', L, [{ label: 'Umidade relativa', data: d.map(x => x.umid), borderColor: '#2c7bb6', backgroundColor: 'rgba(44,123,182,.1)', fill: true }], '%');
+  const temP = d.some(x => x.pressao != null);
+  $('boxPress').hidden = !temP;
+  if (temP) grafico('gPress', L, [{ label: 'Pressão', data: d.map(x => x.pressao), borderColor: '#6a51a3' }], 'hPa');
+  renderTabela(d);
+}
+
+/* ---------- render: calendário ---------- */
+async function renderCal() {
+  const d = await carregar(30), M = new Map();
+  d.forEach(x => { if (x.temp == null) return; const o = partes(x.t), k = `${o.day}/${o.month}`; if (!M.has(k)) M.set(k, Array(24).fill(null)); M.get(k)[+o.hour] = x.temp; });
+  let h = '<div class="h"></div>' + Array.from({ length: 24 }, (_, i) => `<div class="h">${i % 3 ? '' : i}</div>`).join('');
+  [...M.entries()].reverse().forEach(([dia, hs]) => {
+    h += `<div class="d">${esc(dia)}</div>` + hs.map((t, i) => t == null ? '<div style="background:var(--card)"></div>' : `<div style="background:${rgb(t)}" title="${esc(dia)} ${i}h: ${nf(t)} °C"></div>`).join('');
+  });
+  $('cal').innerHTML = h;
+}
+
+/* ---------- render: mapa ---------- */
+const EXEMPLO = [ // pontos fictícios só para demonstrar a interpolação
+  { nome: 'Centro (exemplo)', lat: -8.2836, lon: -35.9761, dt: 3.4 },
+  { nome: 'Indianópolis (exemplo)', lat: -8.2700, lon: -35.9650, dt: 2.1 },
+  { nome: 'Maurício de Nassau (exemplo)', lat: -8.2920, lon: -35.9900, dt: 1.8 },
+  { nome: 'Rendeiras (exemplo)', lat: -8.2600, lon: -35.9900, dt: 1.0 },
+  { nome: 'Zona rural leste (exemplo)', lat: -8.3000, lon: -35.9300, dt: -.6 }
+];
+function pontosMapa() {
+  const base = S.ultima?.temp ?? 26;
+  const pts = CONFIG.estacoes.map(e => ({ ...e, temp: e.principal ? S.ultima?.temp : e.temp, real: true })).filter(p => p.temp != null);
+  if (S.exemplo) EXEMPLO.forEach(e => pts.push({ ...e, temp: base + e.dt, real: false }));
+  return pts;
+}
+function idw(pts, lat, lon) {
+  let n = 0, d = 0;
+  for (const p of pts) { const q = (p.lat - lat) ** 2 + (p.lon - lon) ** 2; if (q < 1e-10) return p.temp; const w = 1 / q; n += w * p.temp; d += w; }
+  return n / d;
+}
+function renderMapa() {
+  if (!window.L) return;
+  if (!S.mapa) {
+    S.mapa = L.map('mapa', { scrollWheelZoom: false, attributionControl: true }).setView([-8.31, -35.99], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(S.mapa);
+    if (CONFIG.camadaLST) L.imageOverlay(CONFIG.camadaLST.url, CONFIG.camadaLST.limites, { opacity: .55 }).addTo(S.mapa);
+    S.camada = L.layerGroup().addTo(S.mapa);
+  }
+  S.camada.clearLayers();
+  const pts = pontosMapa(); if (!pts.length) return;
+  if (pts.length > 1) {
+    const la = pts.map(p => p.lat), lo = pts.map(p => p.lon), pad = .03;
+    const b = [[Math.min(...la) - pad, Math.min(...lo) - pad], [Math.max(...la) + pad, Math.max(...lo) + pad]];
+    const W = 140, H = 140, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d'), img = g.createImageData(W, H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const lat = b[1][0] - (y / (H - 1)) * (b[1][0] - b[0][0]), lon = b[0][1] + (x / (W - 1)) * (b[1][1] - b[0][1]);
+      const c = corT(idw(pts, lat, lon)), i = (y * W + x) * 4;
+      img.data[i] = c[0]; img.data[i + 1] = c[1]; img.data[i + 2] = c[2]; img.data[i + 3] = 150;
+    }
+    g.putImageData(img, 0, 0);
+    L.imageOverlay(cv.toDataURL(), b, { opacity: .8, interactive: false }).addTo(S.camada);
+    S.mapa.fitBounds(b);
+  } else S.mapa.setView([pts[0].lat, pts[0].lon], 12);
+  pts.forEach(p => {
+    L.circleMarker([p.lat, p.lon], { radius: p.real ? 10 : 7, color: p.real ? '#14110f' : '#fff', weight: p.real ? 3 : 2, fillColor: rgb(p.temp), fillOpacity: 1, dashArray: p.real ? null : '3 3' })
+      .bindTooltip(`${esc(p.nome)}: ${nf(p.temp)} °C`, { permanent: p.real, direction: 'top', offset: [0, -10], className: 'rot-est' }).addTo(S.camada);
+  });
+}
+
+/* ---------- render: alertas e qualidade ---------- */
+function renderAlertas() {
+  const r = S.ultima, A = [], a = CONFIG.alertas;
+  if (r) {
+    const min = (Date.now() - r.t) / 6e4;
+    if (S.modo === 'vivo' && min > CONFIG.offlineApos) A.push(['var(--hot)', 'Estação sem enviar dados', `Última leitura há ${Math.round(min)} minutos. Verifique energia e Wi-Fi.`]);
+    if (r.ic != null && r.ic >= a.indiceCalor) A.push(['var(--hot)', 'Calor intenso', `Sensação térmica de ${nf(r.ic)} °C. Evite exposição ao sol e hidrate-se.`]);
+    if (r.temp >= a.tempAlta) A.push(['var(--warn)', 'Temperatura alta', `${nf(r.temp)} °C, acima do limite de ${a.tempAlta} °C.`]);
+    if (r.umid != null && r.umid < a.umidBaixa) A.push(['var(--warn)', 'Ar seco', `Umidade de ${nf(r.umid, 0)}%, abaixo de ${a.umidBaixa}%. Risco à saúde e a incêndios na vegetação.`]);
+    if (r.chuva > 0) A.push(['var(--acc)', 'Chuva detectada', 'O sensor de chuva está molhado agora.']);
+    const t = tendencia(); if (t && t[2] <= -a.quedaPressao3h) A.push(['var(--acc)', 'Pressão em queda', `${t[0]}. Possível mudança de tempo.`]);
+    if (r.bateria != null && r.bateria < 3.4) A.push(['var(--hot)', 'Bateria baixa', `${nf(r.bateria, 2)} V.`]);
+  }
+  if (!A.length) A.push(['var(--ok)', 'Tudo normal', 'Nenhuma regra de alerta disparada na última leitura.']);
+  $('listaAlertas').innerHTML = A.map(([c, t, p]) => `<div class="alerta"><span class="cor" style="background:${c}"></span><div><b>${esc(t)}</b><p>${esc(p)}</p></div></div>`).join('');
+  const q = S.qc, pct = q.total ? (100 * (q.total - q.fora - q.saltos) / q.total) : 100;
+  $('qc').innerHTML = `<div><strong>${nf(pct, 1)}%</strong><span>leituras válidas</span></div><div><strong>${q.fora}</strong><span>fora da faixa física</span></div><div><strong>${q.saltos}</strong><span>saltos bruscos</span></div>`;
+}
+
+/* ---------- tabela e CSV ---------- */
+function linhas(d) { return d.map(x => [dataHora(x.t), x.temp, x.umid, x.orv, x.ic, x.pressao]); }
+function renderTabela(d) {
+  $('tabela').innerHTML = linhas(d).slice(-12).reverse().map(l => `<tr><td>${esc(l[0])}</td>${l.slice(1).map((v, i) => `<td>${nf(v, i === 1 ? 0 : 1)}</td>`).join('')}</tr>`).join('');
+}
+function csv() {
+  const d = S.series[S.periodo] || [];
+  const cab = 'data_hora;temperatura_c;umidade_pct;orvalho_c;indice_calor_c;pressao_hpa';
+  return [cab, ...d.map(x => [x.t.toISOString(), x.temp, x.umid, x.orv, x.ic, x.pressao].map(v => v == null ? '' : typeof v === 'number' ? v.toFixed(2).replace('.', ',') : v).join(';'))].join('\n');
+}
+$('btnBaixar').addEventListener('click', () => {
+  try {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv()], { type: 'text/csv' }));
+    a.download = `climasense_${CONFIG.canal}_${S.periodo}d.csv`; document.body.appendChild(a); a.click(); a.remove();
+    $('msgCsv').textContent = 'Download iniciado. Se nada aconteceu, use Copiar CSV.';
+  } catch (e) { $('msgCsv').textContent = 'Download bloqueado aqui; use Copiar CSV.'; }
+});
+$('btnCopiar').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(csv()); $('msgCsv').textContent = 'CSV copiado. Cole numa planilha.'; }
+  catch (e) { $('msgCsv').textContent = 'Não foi possível copiar neste navegador.'; }
+});
+
+/* ---------- metadados ---------- */
+$('meta').innerHTML = Object.entries(CONFIG.metadados).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+$('linkCanal').href = `https://thingspeak.mathworks.com/channels/${CONFIG.canal}`;
+
+/* ---------- controles ---------- */
+document.querySelectorAll('[data-p]').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('[data-p]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  S.periodo = +b.dataset.p; renderHist();
+}));
+$('chkExemplo').addEventListener('change', e => { S.exemplo = e.target.checked; renderMapa(); });
+function modoEscola(on) {
+  document.body.classList.toggle('escola', on); $('btnEscola').setAttribute('aria-pressed', on);
+  try { localStorage.setItem('climasense-escola', on ? '1' : ''); } catch (e) {}
+}
+$('btnEscola').addEventListener('click', () => modoEscola(!document.body.classList.contains('escola')));
+try { if (localStorage.getItem('climasense-escola')) modoEscola(true); } catch (e) {}
+
+/* ---------- ciclo ---------- */
+async function tick() { await lerAtual(); renderAgora(); renderAlertas(); renderMapa(); }
+async function iniciar() {
+  await carregar(1);
+  await tick();
+  await renderHist();
+  renderCal();
+  setInterval(tick, CONFIG.atualizarCada * 1000);
+  setInterval(() => { S.series = {}; S.qc = { total: 0, fora: 0, saltos: 0 }; renderHist(); renderCal(); }, 10 * 60000);
+}
+iniciar();
+}
+</script>
+</body>
+</html>
